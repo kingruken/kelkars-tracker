@@ -29,24 +29,27 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
+      - name: Read version
+        run: echo "APP_VERSION=$(grep '^appVersion=' gradle.properties | cut -d= -f2).${{ github.run_number }}" >> "$GITHUB_ENV"
+
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk "KelkarsTracker-1.0.${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "KelkarsTracker-${{ env.APP_VERSION }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KelkarsTracker-1.0.${{ github.run_number }}
+          name: KelkarsTracker-${{ env.APP_VERSION }}
           path: KelkarsTracker-*.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Kelkar's Tracker 1.0.${{ github.run_number }}
+          name: Kelkar's Tracker ${{ env.APP_VERSION }}
           body: Install the APK below on each phone. It updates the existing app in place.
           files: KelkarsTracker-*.apk
           make_latest: true

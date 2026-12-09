@@ -6,6 +6,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract
 import android.provider.Settings
@@ -94,11 +95,17 @@ private val LinkBlue = Color(0xFF1D4ED8)
 
 class MainActivity : ComponentActivity() {
     private val openKey = mutableStateOf<String?>(null)
+    private val openConfirm = mutableStateOf(false)
+
+    companion object {
+        const val EXTRA_CONFIRM = "confirm_paid"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         openKey.value = intent?.getStringExtra(PremiumWidget.EXTRA_KEY)
+        openConfirm.value = intent?.getBooleanExtra(EXTRA_CONFIRM, false) ?: false
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -110,7 +117,7 @@ class MainActivity : ComponentActivity() {
                     onSurface = Ink,
                 ),
             ) {
-                App(openKey)
+                App(openKey, openConfirm)
             }
         }
     }
@@ -118,13 +125,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        openConfirm.value = intent.getBooleanExtra(EXTRA_CONFIRM, false)
         openKey.value = intent.getStringExtra(PremiumWidget.EXTRA_KEY)
     }
 }
 
 private sealed interface Screen {
     data object List : Screen
-    data class Detail(val key: String) : Screen
+    data class Detail(val key: String, val confirm: Boolean = false) : Screen
     data object Settings : Screen
 }
 
@@ -143,7 +151,7 @@ private fun loadData(ctx: Context): Data {
 }
 
 @Composable
-private fun App(openKey: MutableState<String?>) {
+private fun App(openKey: MutableState<String?>, openConfirm: MutableState<Boolean>) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var hasPermission by remember { mutableStateOf(CalendarRepo.hasPermission(ctx)) }
@@ -158,23 +166,39 @@ private fun App(openKey: MutableState<String?>) {
         refresh++
     }
 
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        scope.launch(Dispatchers.IO) { Notifier.check(ctx) }
+    }
+
     LifecycleResumeEffect(Unit) {
         hasPermission = CalendarRepo.hasPermission(ctx)
         refresh++
         onPauseOrDispose { }
     }
 
+    // Ask for notifications once, right after calendar access is in place.
+    LaunchedEffect(hasPermission) {
+        if (!hasPermission) return@LaunchedEffect
+        val prefs = ctx.getSharedPreferences("tracker", Context.MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(ctx) && !prefs.getBoolean("asked_notifications", false)) {
+            prefs.edit().putBoolean("asked_notifications", true).apply()
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     LaunchedEffect(hasPermission, refresh) {
         if (!hasPermission) return@LaunchedEffect
         data = withContext(Dispatchers.IO) { loadData(ctx) }
         PremiumWidget.updateAll(ctx)
+        withContext(Dispatchers.IO) { Notifier.check(ctx) }
     }
 
     LaunchedEffect(openKey.value) {
         val key = openKey.value
         if (key != null) {
-            screen = Screen.Detail(key)
+            screen = Screen.Detail(key, openConfirm.value)
             openKey.value = null
+            openConfirm.value = false
         }
     }
 
@@ -208,11 +232,13 @@ private fun App(openKey: MutableState<String?>) {
                 DetailScreen(
                     p = selected,
                     today = current.today,
+                    askFirst = (s as Screen.Detail).confirm,
                     onBack = { screen = Screen.List },
                     onSetPaid = { paid ->
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { CalendarRepo.setPaid(ctx, selected, paid) }
                             if (!ok) Toast.makeText(ctx, "Couldn't update the calendar", Toast.LENGTH_LONG).show()
+                            if (ok && paid) Notifier.cancel(ctx, selected)
                             // A marked occurrence becomes its own event, so follow it by date.
                             val reloaded = withContext(Dispatchers.IO) { loadData(ctx) }
                             data = reloaded
@@ -371,11 +397,18 @@ private fun CalendarScreen(missing: Boolean, onBack: (() -> Unit)?, onPick: (Lon
                 }
             }
             if (!missing) {
+                item { ReminderSettings() }
                 item {
                     Text(
-                        "Overdue warnings count from ${Style.plain(trackFrom)}, the day the app was first opened.\nVersion ${version ?: "?"}",
+                        "Overdue warnings count from ${Style.plain(trackFrom)}, the day the app was first opened.",
                         color = Slate, fontSize = 13.sp,
                     )
+                }
+                item {
+                    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Kelkar's Tracker", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Text("Made by Ruken · version ${version ?: "?"}", fontSize = 13.sp, color = Slate)
+                    }
                 }
             }
         }
@@ -520,9 +553,9 @@ private fun RowsCard(items: kotlin.collections.List<Premium>, today: LocalDate, 
 }
 
 @Composable
-private fun DetailScreen(p: Premium, today: LocalDate, onBack: () -> Unit, onSetPaid: (Boolean) -> Unit) {
+private fun DetailScreen(p: Premium, today: LocalDate, askFirst: Boolean, onBack: () -> Unit, onSetPaid: (Boolean) -> Unit) {
     val ctx = LocalContext.current
-    var confirming by remember { mutableStateOf(false) }
+    var confirming by remember(p.key) { mutableStateOf(askFirst && !p.paid) }
     var showNumber by remember { mutableStateOf(false) }
     val days = Style.daysUntil(p.date, today)
 
@@ -694,5 +727,81 @@ private fun openLink(ctx: Context, url: String) {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (e: ActivityNotFoundException) {
         Toast.makeText(ctx, "Can't open this link", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Notification and battery controls, tuned for Samsung's One UI. */
+@Composable
+private fun ReminderSettings() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        tick++
+        onPauseOrDispose { }
+    }
+    val notificationsOn = remember(tick) { Notifier.canPost(ctx) }
+    val batteryOk = remember(tick) { Notifier.ignoresBatteryLimits(ctx) }
+    Card {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Reminders", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "A pop-up at 9 AM the day before a premium is due, and again on the day. The due-day one stays until the premium is marked paid.",
+                fontSize = 13.sp, color = Slate,
+            )
+            SettingRow(
+                label = "Notifications",
+                state = if (notificationsOn) "On" else "Off",
+                good = notificationsOn,
+                action = "Settings",
+            ) {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                ctx.startActivity(intent)
+            }
+            SettingRow(
+                label = "Battery",
+                state = if (batteryOk) "Unrestricted" else "Restricted",
+                good = batteryOk,
+                action = if (batteryOk) "Settings" else "Fix",
+            ) {
+                val intent = if (batteryOk) {
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))
+                } else {
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", ctx.packageName, null))
+                }
+                try {
+                    ctx.startActivity(intent)
+                } catch (e: ActivityNotFoundException) {
+                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    val sample = CalendarRepo.build(
+                        eventId = 0, begin = 0, date = LocalDate.now(),
+                        title = "Sample Plan - Kelkar's Tracker",
+                        description = "Yearly Premium: 10000",
+                    )
+                    if (Notifier.canPost(ctx)) {
+                        Notifier.post(ctx, sample, dueToday = true, test = true)
+                    } else {
+                        Toast.makeText(ctx, "Turn notifications on first", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Send a test notification", color = Ink, fontWeight = FontWeight.SemiBold) }
+            Text(
+                "If it doesn't pop up: Settings › Notifications › App notifications › Kelkar's Tracker › Due today, and turn on Pop up. Also keep the app out of Sleeping apps in Battery settings.",
+                fontSize = 12.sp, color = Slate,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, state: String, good: Boolean, action: String, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 14.sp, color = Slate, modifier = Modifier.weight(1f))
+        Text(state, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (good) Color(Style.PAID) else Color(0xFFB91C1C))
+        TextButton(onClick = onClick) { Text(action, color = LinkBlue, fontWeight = FontWeight.SemiBold) }
     }
 }

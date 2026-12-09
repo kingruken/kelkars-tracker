@@ -18,7 +18,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "1.0.$buildNumber"
+        versionName = "${project.property("appVersion")}.$buildNumber"
     }
 
     signingConfigs {

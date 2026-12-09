@@ -10,33 +10,20 @@ object Style {
     const val PAID = 0xFF15803D.toInt()
     const val EMPTY = 0xFF334155.toInt()
 
-    // Days before the due date → colour. Blue far away, through violet, to red.
-    private val stops = listOf(
-        30 to 0xFF1D4ED8.toInt(),
-        22 to 0xFF4338CA.toInt(),
-        15 to 0xFF6D28D9.toInt(),
-        8 to 0xFFA21CAF.toInt(),
-        3 to 0xFFBE123C.toInt(),
-        1 to 0xFFB91C1C.toInt(),
-    )
+    /** Within this many days the widget turns red (option A from the design canvas). */
+    const val RED_FROM_DAYS = 7
 
+    private const val BLUE = 0xFF1D4ED8.toInt()
+    private const val NAVY = 0xFF1E3A8A.toInt()
+    private const val RED = 0xFFB91C1C.toInt()
+
+    /** Blue while there's nothing to do, deepening to navy, then red for the last week. */
     fun urgency(days: Long): Int = when {
         days < 0 -> 0xFF7F1D1D.toInt()
         days == 0L -> 0xFFDC2626.toInt()
-        days >= stops.first().first -> stops.first().second
-        else -> {
-            var color = stops.last().second
-            for (i in 0 until stops.size - 1) {
-                val (hiDay, hiColor) = stops[i]
-                val (loDay, loColor) = stops[i + 1]
-                if (days <= hiDay && days >= loDay) {
-                    val t = (hiDay - days).toFloat() / (hiDay - loDay).toFloat()
-                    color = blend(hiColor, loColor, t)
-                    break
-                }
-            }
-            color
-        }
+        days <= RED_FROM_DAYS -> RED
+        days >= 30 -> BLUE
+        else -> blend(BLUE, NAVY, (30 - days).toFloat() / (30 - RED_FROM_DAYS - 1).toFloat())
     }
 
     private fun blend(a: Int, b: Int, t: Float): Int {

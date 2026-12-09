@@ -3,7 +3,8 @@
 An Android app and home-screen widget that keeps the family's insurance premiums in view.
 
 - **Source of truth:** the "Insurance Details" Google Calendar. The app reads it from the phone's calendar storage and keeps no database of its own.
-- **Widget:** the next unpaid premium, with plan, person and days left. The colour moves from blue to red as the date gets closer; it shows "PAY TODAY" on the day and "X days late" until marked paid.
+- **Widget:** the next unpaid premium, with plan, person and days left. Blue while there's time (deepening to navy), red from 7 days out, "PAY TODAY" on the day and "X days late" until marked paid. The day count auto-sizes to the widget.
+- **Reminders:** pop-up notifications at 9 AM the day before and on the due day (high-importance channels, exact alarm, rescheduled after a restart). The due-day one stays until the premium is marked paid.
 - **Mark as paid:** adds `✅ Paid · ` to that year's occurrence in the calendar, so every phone updates.
 
 ## Calendar format
