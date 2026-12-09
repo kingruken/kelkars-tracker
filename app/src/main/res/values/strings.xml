@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kelkar\'s Tracker</string>
+    <string name="widget_name">Next premium</string>
+    <string name="widget_description">Shows the next insurance premium due, turning from blue to red as the date gets closer.</string>
+</resources>

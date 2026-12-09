@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A calendar page with a check mark, drawn inside the 72dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineJoin="round"
+        android:pathData="M36,38 L72,38 Q76,38 76,42 L76,74 Q76,78 72,78 L36,78 Q32,78 32,74 L32,42 Q32,38 36,38 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M32,42 Q32,38 36,38 L72,38 Q76,38 76,42 L76,50 L32,50 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M44,32 L44,42 M64,32 L64,42" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,63 L51,70 L66,56" />
+</vector>
